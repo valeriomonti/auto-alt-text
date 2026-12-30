@@ -9,6 +9,7 @@ use AATXT\App\AIProviders\Anthropic\AnthropicResponse;
 use AATXT\App\Configuration\AIProviderConfig;
 use AATXT\App\Exceptions\Anthropic\AnthropicException;
 use AATXT\App\Infrastructure\Http\HttpClientInterface;
+use AATXT\App\Infrastructure\Http\ImageFetcherInterface;
 use AATXT\Config\Constants;
 use PHPUnit\Framework\TestCase;
 
@@ -25,6 +26,99 @@ class AnthropicResponseTest extends TestCase
     private const TEST_PROMPT = 'Describe this image for alt text';
     private const TEST_MODEL = 'claude-3-5-haiku-latest';
     private const TEST_IMAGE_URL = 'https://example.com/image.jpg';
+    private const JPEG_BYTES = "\xFF\xD8\xFF\xE0\x00\x10JFIF\x00\x01";
+
+    private function imageFetcher(string $bytes = self::JPEG_BYTES): ImageFetcherInterface
+    {
+        $imageFetcher = $this->createStub(ImageFetcherInterface::class);
+        $imageFetcher->method('fetchAsBase64')->willReturn(base64_encode($bytes));
+
+        return $imageFetcher;
+    }
+
+    private function config(): AIProviderConfig
+    {
+        $config = $this->createStub(AIProviderConfig::class);
+        $config->method('getApiKey')->willReturn(self::TEST_API_KEY);
+        $config->method('getPrompt')->willReturn(self::TEST_PROMPT);
+        $config->method('getModel')->willReturn(self::TEST_MODEL);
+
+        return $config;
+    }
+
+    /**
+     * @return array<string, array{string, string}>
+     */
+    public static function imageSignatures(): array
+    {
+        return [
+            'jpeg' => [self::JPEG_BYTES, 'image/jpeg'],
+            'png'  => ["\x89PNG\r\n\x1A\n\x00\x00\x00\x0DIHDR", 'image/png'],
+            'gif'  => ["GIF89a\x01\x00\x01\x00\x80\x00", 'image/gif'],
+            'webp' => ["RIFF\x24\x00\x00\x00WEBPVP8 ", 'image/webp'],
+        ];
+    }
+
+    /**
+     * The URL always ends in .jpg: the content must win over the extension.
+     *
+     * @covers ::response
+     * @dataProvider imageSignatures
+     */
+    public function testItDetectsMediaTypeFromImageContent(string $bytes, string $expectedMimeType): void
+    {
+        $httpClient = $this->createMock(HttpClientInterface::class);
+        $httpClient->expects($this->once())
+            ->method('post')
+            ->with(
+                $this->anything(),
+                $this->anything(),
+                $this->callback(function ($body) use ($expectedMimeType) {
+                    return $body['messages'][0]['content'][0]['source']['media_type'] === $expectedMimeType;
+                })
+            )
+            ->willReturn(['content' => [['text' => 'Alt text']]]);
+
+        $provider = new AnthropicResponse($httpClient, $this->config(), $this->imageFetcher($bytes));
+
+        $provider->response(self::TEST_IMAGE_URL);
+    }
+
+    /**
+     * @covers ::response
+     */
+    public function testItRejectsUnsupportedImageContentWithoutCallingTheApi(): void
+    {
+        $httpClient = $this->createMock(HttpClientInterface::class);
+        $httpClient->expects($this->never())->method('post');
+
+        $avif = "\x00\x00\x00\x20ftypavif\x00\x00\x00\x00";
+        $provider = new AnthropicResponse($httpClient, $this->config(), $this->imageFetcher($avif));
+
+        $this->expectException(AnthropicException::class);
+        $this->expectExceptionMessageMatches('/not a valid PNG, JPEG, GIF or WebP/');
+
+        $provider->response(self::TEST_IMAGE_URL);
+    }
+
+    /**
+     * @covers ::response
+     */
+    public function testItThrowsExceptionWhenImageCannotBeRead(): void
+    {
+        $httpClient = $this->createMock(HttpClientInterface::class);
+        $httpClient->expects($this->never())->method('post');
+
+        $imageFetcher = $this->createStub(ImageFetcherInterface::class);
+        $imageFetcher->method('fetchAsBase64')->willThrowException(new \Exception('HTTP status 404'));
+
+        $provider = new AnthropicResponse($httpClient, $this->config(), $imageFetcher);
+
+        $this->expectException(AnthropicException::class);
+        $this->expectExceptionMessageMatches('/Unable to read the image: HTTP status 404/');
+
+        $provider->response(self::TEST_IMAGE_URL);
+    }
 
     /**
      * @covers ::response
@@ -50,7 +144,7 @@ class AnthropicResponseTest extends TestCase
         $config->method('getPrompt')->willReturn(self::TEST_PROMPT);
         $config->method('getModel')->willReturn(self::TEST_MODEL);
 
-        $provider = new AnthropicResponse($httpClient, $config);
+        $provider = new AnthropicResponse($httpClient, $config, $this->imageFetcher());
 
         // Act
         $result = $provider->response(self::TEST_IMAGE_URL);
@@ -72,7 +166,7 @@ class AnthropicResponseTest extends TestCase
         $config->method('getPrompt')->willReturn(self::TEST_PROMPT);
         $config->method('getModel')->willReturn(self::TEST_MODEL);
 
-        $provider = new AnthropicResponse($httpClient, $config);
+        $provider = new AnthropicResponse($httpClient, $config, $this->imageFetcher());
 
         // Assert
         $this->expectException(AnthropicException::class);
@@ -99,7 +193,7 @@ class AnthropicResponseTest extends TestCase
         $config->method('getPrompt')->willReturn(self::TEST_PROMPT);
         $config->method('getModel')->willReturn(self::TEST_MODEL);
 
-        $provider = new AnthropicResponse($httpClient, $config);
+        $provider = new AnthropicResponse($httpClient, $config, $this->imageFetcher());
 
         // Assert
         $this->expectException(AnthropicException::class);
@@ -124,7 +218,7 @@ class AnthropicResponseTest extends TestCase
         $config->method('getPrompt')->willReturn(self::TEST_PROMPT);
         $config->method('getModel')->willReturn(self::TEST_MODEL);
 
-        $provider = new AnthropicResponse($httpClient, $config);
+        $provider = new AnthropicResponse($httpClient, $config, $this->imageFetcher());
 
         // Assert
         $this->expectException(AnthropicException::class);
@@ -166,7 +260,7 @@ class AnthropicResponseTest extends TestCase
         $config->method('getPrompt')->willReturn(self::TEST_PROMPT);
         $config->method('getModel')->willReturn(self::TEST_MODEL);
 
-        $provider = new AnthropicResponse($httpClient, $config);
+        $provider = new AnthropicResponse($httpClient, $config, $this->imageFetcher());
 
         // Act
         $provider->response(self::TEST_IMAGE_URL);
@@ -202,7 +296,11 @@ class AnthropicResponseTest extends TestCase
                     $hasImage = false;
                     $hasText = false;
                     foreach ($content as $item) {
-                        if ($item['type'] === 'image' && $item['source']['url'] === self::TEST_IMAGE_URL) {
+                        if ($item['type'] === 'image' && $item['source'] === [
+                            'type'       => 'base64',
+                            'media_type' => 'image/jpeg',
+                            'data'       => base64_encode(self::JPEG_BYTES),
+                        ]) {
                             $hasImage = true;
                         }
                         if ($item['type'] === 'text' && $item['text'] === self::TEST_PROMPT) {
@@ -223,7 +321,7 @@ class AnthropicResponseTest extends TestCase
         $config->method('getPrompt')->willReturn(self::TEST_PROMPT);
         $config->method('getModel')->willReturn(self::TEST_MODEL);
 
-        $provider = new AnthropicResponse($httpClient, $config);
+        $provider = new AnthropicResponse($httpClient, $config, $this->imageFetcher());
 
         // Act
         $provider->response(self::TEST_IMAGE_URL);
@@ -248,7 +346,7 @@ class AnthropicResponseTest extends TestCase
         $config->method('getPrompt')->willReturn(self::TEST_PROMPT);
         $config->method('getModel')->willReturn(self::TEST_MODEL);
 
-        $provider = new AnthropicResponse($httpClient, $config);
+        $provider = new AnthropicResponse($httpClient, $config, $this->imageFetcher());
 
         // Assert - empty string is falsy, so it should throw
         $this->expectException(AnthropicException::class);
@@ -267,7 +365,7 @@ class AnthropicResponseTest extends TestCase
         $httpClient = $this->createStub(HttpClientInterface::class);
         $config = $this->createStub(AIProviderConfig::class);
 
-        $provider = new AnthropicResponse($httpClient, $config);
+        $provider = new AnthropicResponse($httpClient, $config, $this->imageFetcher());
 
         // Act
         $mimeTypes = $provider->getSupportedMimeTypes();
@@ -290,7 +388,7 @@ class AnthropicResponseTest extends TestCase
         $httpClient = $this->createStub(HttpClientInterface::class);
         $config = $this->createStub(AIProviderConfig::class);
 
-        $provider = new AnthropicResponse($httpClient, $config);
+        $provider = new AnthropicResponse($httpClient, $config, $this->imageFetcher());
 
         // Assert
         $this->assertTrue($provider->supportsImage('image/jpeg'));
@@ -318,9 +416,9 @@ class AnthropicResponseTest extends TestCase
         $emptyConfig = $this->createStub(AIProviderConfig::class);
         $emptyConfig->method('getApiKey')->willReturn('');
 
-        $validProvider = new AnthropicResponse($httpClient, $validConfig);
-        $shortProvider = new AnthropicResponse($httpClient, $shortConfig);
-        $emptyProvider = new AnthropicResponse($httpClient, $emptyConfig);
+        $validProvider = new AnthropicResponse($httpClient, $validConfig, $this->imageFetcher());
+        $shortProvider = new AnthropicResponse($httpClient, $shortConfig, $this->imageFetcher());
+        $emptyProvider = new AnthropicResponse($httpClient, $emptyConfig, $this->imageFetcher());
 
         // Assert
         $this->assertTrue($validProvider->validateCredentials());
@@ -342,8 +440,8 @@ class AnthropicResponseTest extends TestCase
         $configWithoutKey = $this->createStub(AIProviderConfig::class);
         $configWithoutKey->method('getApiKey')->willReturn('');
 
-        $providerWithKey = new AnthropicResponse($httpClient, $configWithKey);
-        $providerWithoutKey = new AnthropicResponse($httpClient, $configWithoutKey);
+        $providerWithKey = new AnthropicResponse($httpClient, $configWithKey, $this->imageFetcher());
+        $providerWithoutKey = new AnthropicResponse($httpClient, $configWithoutKey, $this->imageFetcher());
 
         // Assert
         $this->assertTrue($providerWithKey->hasApiKey());
@@ -373,7 +471,7 @@ class AnthropicResponseTest extends TestCase
         $config->method('getPrompt')->willReturn(self::TEST_PROMPT);
         $config->method('getModel')->willReturn(self::TEST_MODEL);
 
-        $provider = new AnthropicResponse($httpClient, $config);
+        $provider = new AnthropicResponse($httpClient, $config, $this->imageFetcher());
 
         // Act
         $result = $provider->response(self::TEST_IMAGE_URL);
@@ -421,7 +519,7 @@ class AnthropicResponseTest extends TestCase
         $config->method('getPrompt')->willReturn(self::TEST_PROMPT);
         $config->method('getModel')->willReturn($retiredModel);
 
-        $provider = new AnthropicResponse($httpClient, $config, $registry);
+        $provider = new AnthropicResponse($httpClient, $config, $this->imageFetcher(), $registry);
 
         $provider->response(self::TEST_IMAGE_URL);
     }
@@ -457,7 +555,7 @@ class AnthropicResponseTest extends TestCase
         $config->method('getPrompt')->willReturn(self::TEST_PROMPT);
         $config->method('getModel')->willReturn($currentModel);
 
-        $provider = new AnthropicResponse($httpClient, $config, $registry);
+        $provider = new AnthropicResponse($httpClient, $config, $this->imageFetcher(), $registry);
 
         $provider->response(self::TEST_IMAGE_URL);
     }
@@ -484,7 +582,7 @@ class AnthropicResponseTest extends TestCase
         $config->method('getPrompt')->willReturn(self::TEST_PROMPT);
         $config->method('getModel')->willReturn(self::TEST_MODEL);
 
-        $provider = new AnthropicResponse($httpClient, $config);
+        $provider = new AnthropicResponse($httpClient, $config, $this->imageFetcher());
 
         // Act
         $result = $provider->response(self::TEST_IMAGE_URL);

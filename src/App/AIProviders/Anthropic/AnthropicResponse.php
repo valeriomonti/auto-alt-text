@@ -8,10 +8,16 @@ use AATXT\App\AIProviders\Contracts\SupportsImageValidation;
 use AATXT\App\Configuration\AIProviderConfig;
 use AATXT\App\Exceptions\Anthropic\AnthropicException;
 use AATXT\App\Infrastructure\Http\HttpClientInterface;
+use AATXT\App\Infrastructure\Http\ImageFetcherInterface;
 use AATXT\Config\Constants;
 
 /**
  * Anthropic Claude provider for generating alt text using Claude models.
+ *
+ * The image is sent inline as base64 data rather than by URL: when Anthropic
+ * downloads it, a CDN, an optimizer or a firewall may answer with something it
+ * cannot decode (AVIF, an HTML challenge page), and sites it cannot reach
+ * (local, staging, HTTP auth) do not work at all.
  *
  * Implements SupportsImageValidation and RequiresAuthentication interfaces
  * following the Interface Segregation Principle.
@@ -29,6 +35,11 @@ class AnthropicResponse implements AIProviderInterface, SupportsImageValidation,
     private $config;
 
     /**
+     * @var ImageFetcherInterface
+     */
+    private $imageFetcher;
+
+    /**
      * @var AnthropicModelsRegistry|null
      */
     private $modelsRegistry;
@@ -38,16 +49,19 @@ class AnthropicResponse implements AIProviderInterface, SupportsImageValidation,
      *
      * @param HttpClientInterface $httpClient HTTP client for API calls
      * @param AIProviderConfig $config Configuration with API key, prompt, and model
+     * @param ImageFetcherInterface $imageFetcher Reads the image bytes to send inline
      * @param AnthropicModelsRegistry|null $modelsRegistry Optional registry used to fall back
      *        to a currently-available model when the configured one has been retired
      */
     public function __construct(
         HttpClientInterface $httpClient,
         AIProviderConfig $config,
+        ImageFetcherInterface $imageFetcher,
         ?AnthropicModelsRegistry $modelsRegistry = null
     ) {
         $this->httpClient = $httpClient;
         $this->config = $config;
+        $this->imageFetcher = $imageFetcher;
         $this->modelsRegistry = $modelsRegistry;
     }
 
@@ -108,6 +122,20 @@ class AnthropicResponse implements AIProviderInterface, SupportsImageValidation,
             throw new AnthropicException('Anthropic API key is missing in plugin settings');
         }
 
+        try {
+            $imageData = $this->imageFetcher->fetchAsBase64($imageUrl);
+        } catch (\Exception $e) {
+            throw new AnthropicException('Unable to read the image: ' . $e->getMessage());
+        }
+
+        $mimeType = $this->detectMimeType($imageData);
+
+        if ($mimeType === null) {
+            throw new AnthropicException(
+                'The image content is not a valid PNG, JPEG, GIF or WebP, whatever its file extension says: ' . $imageUrl
+            );
+        }
+
         $payload = [
             "model"      => $this->resolveModel(),
             "max_tokens" => 1024,
@@ -118,8 +146,9 @@ class AnthropicResponse implements AIProviderInterface, SupportsImageValidation,
                         [
                             "type"   => "image",
                             "source" => [
-                                "type" => "url",
-                                "url"  => $imageUrl,
+                                "type"       => "base64",
+                                "media_type" => $mimeType,
+                                "data"       => $imageData,
                             ],
                         ],
                         [
@@ -151,6 +180,40 @@ class AnthropicResponse implements AIProviderInterface, SupportsImageValidation,
         }
 
         return $answer;
+    }
+
+    /**
+     * Detect the MIME type from the leading bytes of the image.
+     *
+     * The declared media type has to match the actual content, and the file
+     * extension is not reliable: optimization plugins may convert an image
+     * while keeping its original name.
+     *
+     * @param string $imageData The base64-encoded image contents
+     * @return string|null The MIME type, or null when the format is not supported
+     */
+    private function detectMimeType(string $imageData): ?string
+    {
+        // 16 base64 characters decode to the 12 bytes the longest signature needs.
+        $header = (string) base64_decode(substr($imageData, 0, 16));
+
+        if (strncmp($header, "\xFF\xD8\xFF", 3) === 0) {
+            return 'image/jpeg';
+        }
+
+        if (strncmp($header, "\x89PNG\r\n\x1A\n", 8) === 0) {
+            return 'image/png';
+        }
+
+        if (strncmp($header, 'GIF87a', 6) === 0 || strncmp($header, 'GIF89a', 6) === 0) {
+            return 'image/gif';
+        }
+
+        if (strncmp($header, 'RIFF', 4) === 0 && substr($header, 8, 4) === 'WEBP') {
+            return 'image/webp';
+        }
+
+        return null;
     }
 
     /**

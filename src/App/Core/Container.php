@@ -244,12 +244,14 @@ final class Container
                 ),
 
             // Anthropic Claude Provider
-            // Automatically injects HttpClientInterface, AnthropicConfig and the models registry
+            // Automatically injects HttpClientInterface, AnthropicConfig, the image fetcher
+            // (the image is sent inline as base64 data) and the models registry
             // (the registry powers the runtime fallback when the configured model is unavailable)
             AnthropicResponse::class => \AATXT\Vendor\DI\create(AnthropicResponse::class)
                 ->constructor(
                     \AATXT\Vendor\DI\get(HttpClientInterface::class),
                     \AATXT\Vendor\DI\get(AnthropicConfig::class),
+                    \AATXT\Vendor\DI\get(ImageFetcherInterface::class),
                     \AATXT\Vendor\DI\get(AnthropicModelsRegistry::class)
                 ),
 
