@@ -4,7 +4,7 @@ Donate link: https://ko-fi.com/valeriomonti
 Tags: alt text, alt tag, accessibility, openai, seo
 Requires at least: 6.2.0
 Tested up to: 7.1.0
-Stable tag: 3.0.4
+Stable tag: 3.0.5
 Requires PHP: 7.4
 License: GPLv3
 License URI: http://www.gnu.org/licenses/gpl.html
@@ -282,6 +282,10 @@ The full list is available on the [contributors page](https://github.com/valerio
 Contributions are welcome: feel free to open an issue or a pull request on [GitHub](https://github.com/valeriomonti/auto-alt-text).
 
 == Changelog ==
+= 3.0.5 =
+- Send the image to Anthropic inline instead of by URL, so the generation no longer fails when a CDN, an optimization plugin or a firewall serves Anthropic a file it cannot read, and also works on sites it cannot reach (local, staging, HTTP authentication)
+- Fix the "Response format unexpected" error with the Claude models that return their reasoning before the answer
+
 = 3.0.4 =
 - Fix the "Implicitly marking parameter as nullable is deprecated" notices on PHP 8.4 and 8.5, which on some setups (e.g. Sage/Acorn themes) also caused a fatal "headers already sent" error in the admin
 - Update development dependencies flagged by security advisories
