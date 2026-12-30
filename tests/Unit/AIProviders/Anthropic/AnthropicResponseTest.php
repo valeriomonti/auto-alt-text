@@ -87,6 +87,43 @@ class AnthropicResponseTest extends TestCase
     /**
      * @covers ::response
      */
+    public function testItSkipsThinkingBlocksBeforeTheText(): void
+    {
+        $httpClient = $this->createStub(HttpClientInterface::class);
+        $httpClient->method('post')->willReturn([
+            'content' => [
+                ['type' => 'thinking', 'thinking' => '', 'signature' => 'abc'],
+                ['type' => 'text', 'text' => 'A cat on a windowsill'],
+            ],
+        ]);
+
+        $provider = new AnthropicResponse($httpClient, $this->config(), $this->imageFetcher());
+
+        $this->assertSame('A cat on a windowsill', $provider->response(self::TEST_IMAGE_URL));
+    }
+
+    /**
+     * @covers ::response
+     */
+    public function testItThrowsExceptionWhenResponseHasOnlyThinking(): void
+    {
+        $httpClient = $this->createStub(HttpClientInterface::class);
+        $httpClient->method('post')->willReturn([
+            'content' => [['type' => 'thinking', 'thinking' => '', 'signature' => 'abc']],
+            'stop_reason' => 'max_tokens',
+        ]);
+
+        $provider = new AnthropicResponse($httpClient, $this->config(), $this->imageFetcher());
+
+        $this->expectException(AnthropicException::class);
+        $this->expectExceptionMessageMatches('/Response format unexpected.*max_tokens/');
+
+        $provider->response(self::TEST_IMAGE_URL);
+    }
+
+    /**
+     * @covers ::response
+     */
     public function testItRejectsUnsupportedImageContentWithoutCallingTheApi(): void
     {
         $httpClient = $this->createMock(HttpClientInterface::class);
@@ -284,7 +321,7 @@ class AnthropicResponseTest extends TestCase
                         return false;
                     }
                     // Verify max_tokens
-                    if ($body['max_tokens'] !== 1024) {
+                    if ($body['max_tokens'] !== 4096) {
                         return false;
                     }
                     // Verify message structure

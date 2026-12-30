@@ -25,6 +25,15 @@ use AATXT\Config\Constants;
 class AnthropicResponse implements AIProviderInterface, SupportsImageValidation, RequiresAuthentication
 {
     /**
+     * Upper bound for the generated tokens, not a target.
+     *
+     * Recent Claude models think by default and those tokens count towards the
+     * limit, so it leaves room for the answer after the reasoning. 4096 is the
+     * highest value accepted by every model, the oldest ones included.
+     */
+    private const MAX_TOKENS = 4096;
+
+    /**
      * @var HttpClientInterface
      */
     private $httpClient;
@@ -138,7 +147,7 @@ class AnthropicResponse implements AIProviderInterface, SupportsImageValidation,
 
         $payload = [
             "model"      => $this->resolveModel(),
-            "max_tokens" => 1024,
+            "max_tokens" => self::MAX_TOKENS,
             "messages"   => [
                 [
                     "role"    => "user",
@@ -172,7 +181,7 @@ class AnthropicResponse implements AIProviderInterface, SupportsImageValidation,
             throw new AnthropicException('HTTP request failed: ' . $e->getMessage());
         }
 
-        $answer = $data['content'][0]['text'] ?? null;
+        $answer = $this->extractText($data);
 
         if (!$answer) {
             $bodyJson = json_encode($data);
@@ -180,6 +189,31 @@ class AnthropicResponse implements AIProviderInterface, SupportsImageValidation,
         }
 
         return $answer;
+    }
+
+    /**
+     * Extract the first non-empty text block from the response.
+     *
+     * The text is not necessarily the first block: models that think by default
+     * may return one or more "thinking" blocks before it.
+     *
+     * @param array<string, mixed> $data Decoded API response
+     * @return string|null The generated text, or null when there is none
+     */
+    private function extractText(array $data): ?string
+    {
+        $blocks = isset($data['content']) && is_array($data['content']) ? $data['content'] : [];
+
+        foreach ($blocks as $block) {
+            if (!is_array($block) || ($block['type'] ?? 'text') !== 'text') {
+                continue;
+            }
+            if (isset($block['text']) && is_string($block['text']) && $block['text'] !== '') {
+                return $block['text'];
+            }
+        }
+
+        return null;
     }
 
     /**
