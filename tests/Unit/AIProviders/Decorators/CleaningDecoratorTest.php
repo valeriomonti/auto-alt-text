@@ -177,4 +177,64 @@ class CleaningDecoratorTest extends TestCase
 
         $this->assertEquals('A person walking on the beach', $result);
     }
+
+    /**
+     * @return array<string, array{string, string}>
+     */
+    public static function labelledResponses(): array
+    {
+        return [
+            'italian prompt, count'  => ["**Alt text (93 caratteri):**\n\nAnziana sorridente", 'Anziana sorridente'],
+            'label on the same line' => ['**Alt text (93 caratteri):**Anziana sorridente', 'Anziana sorridente'],
+            'german'                 => ['**Alt-Text:** Eine Frau in Uniform', 'Eine Frau in Uniform'],
+            'german compound'        => ['Alternativtext: Eine Frau', 'Eine Frau'],
+            'colon outside bold'     => ['**Alt text**: A cat', 'A cat'],
+            'plain'                  => ['Alt text: A cat', 'A cat'],
+            'quoted'                 => ['Alt text: "A cat"', 'A cat'],
+            'heading'                => ["# Alt text\n\nA cat", 'A cat'],
+            'english sentence'       => ["Here is the alt text:\n\nA cat", 'A cat'],
+            'italian sentence'       => ['Ecco il testo alternativo: Un gatto', 'Un gatto'],
+            'french'                 => ['Texte alternatif : Un chat', 'Un chat'],
+            'dutch'                  => ['Alternatieve tekst: Een kat', 'Een kat'],
+            'colon after the label'  => ['Alt text: Poster: two women', 'Poster: two women'],
+            'only bold markers'      => ['A **red** car', 'A red car'],
+        ];
+    }
+
+    /**
+     * @dataProvider labelledResponses
+     */
+    public function testRemovesLeadingLabel(string $response, string $expected): void
+    {
+        $this->assertSame($expected, $this->clean($response));
+    }
+
+    /**
+     * @return array<string, array{string}>
+     */
+    public static function unlabelledResponses(): array
+    {
+        return [
+            'title with colon'      => ['Movie poster: two women with a serious look'],
+            'german word for old'   => ['Alt und Jung: eine Familie im Park'],
+            'word containing alt'   => ['Salt texture: white crystals on a table'],
+            'alternative as adjective' => ['Concerto di rock alternativo: il pubblico balla'],
+        ];
+    }
+
+    /**
+     * @dataProvider unlabelledResponses
+     */
+    public function testKeepsLegitimateColons(string $response): void
+    {
+        $this->assertSame($response, $this->clean($response));
+    }
+
+    private function clean(string $response): string
+    {
+        $provider = $this->createStub(AIProviderInterface::class);
+        $provider->method('response')->willReturn($response);
+
+        return (new CleaningDecorator($provider))->response('http://example.com/image.jpg');
+    }
 }

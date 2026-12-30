@@ -34,6 +34,15 @@ class AnthropicResponse implements AIProviderInterface, SupportsImageValidation,
     private const MAX_TOKENS = 4096;
 
     /**
+     * Sent along with the prompt configured by the user, which says what to
+     * write but usually not that the reply is used verbatim: without this the
+     * model may add a label such as "**Alt text (93 characters):**".
+     */
+    private const SYSTEM_PROMPT = 'Your entire reply is saved verbatim as the alt attribute of an image on a web page. '
+        . 'Reply with the alt text only, as a single line of plain text: no label or heading, no character count, '
+        . 'no Markdown, no surrounding quotes, no comments and no alternative versions.';
+
+    /**
      * @var HttpClientInterface
      */
     private $httpClient;
@@ -148,6 +157,7 @@ class AnthropicResponse implements AIProviderInterface, SupportsImageValidation,
         $payload = [
             "model"      => $this->resolveModel(),
             "max_tokens" => self::MAX_TOKENS,
+            "system"     => self::SYSTEM_PROMPT,
             "messages"   => [
                 [
                     "role"    => "user",

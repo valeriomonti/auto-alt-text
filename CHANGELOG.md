@@ -12,6 +12,7 @@ and this project adheres to [Semantic Versioning](http://semver.org/).
 - Send the image to Anthropic inline as base64 data instead of by URL: when Anthropic downloads the image itself, a CDN, an optimization plugin or a firewall may serve content it cannot decode, and the generation failed with an HTTP 400 (`media_processing_failed`). It now also works on sites Anthropic cannot reach (local, staging, HTTP authentication)
 - Detect the media type sent to Anthropic from the image content instead of trusting the file extension, and report unsupported content in the error log without calling the API
 - Read the first text block of the Anthropic response instead of the first block, which is a `thinking` one when the model returns its reasoning before the answer
+- Remove the label (e.g. `**Alt text (93 characters):**`) and the Markdown bold markers that some models add to the alt text, for every provider, and instruct Anthropic to reply with the alt text only
 
 ### Changed
 - Raise the Anthropic `max_tokens` limit from 1024 to 4096, since the reasoning tokens count towards it

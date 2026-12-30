@@ -324,6 +324,10 @@ class AnthropicResponseTest extends TestCase
                     if ($body['max_tokens'] !== 4096) {
                         return false;
                     }
+                    // The reply is used verbatim: the model must be told so
+                    if (strpos($body['system'] ?? '', 'alt text only') === false) {
+                        return false;
+                    }
                     // Verify message structure
                     if (!isset($body['messages'][0]['role']) || $body['messages'][0]['role'] !== 'user') {
                         return false;

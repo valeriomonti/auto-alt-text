@@ -31,6 +31,19 @@ final class CleaningDecorator extends AIProviderDecorator
     ];
 
     /**
+     * A leading label announcing the alt text, e.g. "**Alt text (93 characters):**",
+     * "Alt-Text:" or "Ecco il testo alternativo:".
+     *
+     * It only matches when the label names the alt text itself, so that a
+     * legitimate colon ("Movie poster: two women...") is left alone.
+     */
+    private const LABEL_PATTERN = '/^[^:\n]{0,40}?'
+        . '(?:\balt[\s-]*(?:text|tag|attribut)'            // Alt text, Alt-Text, alt attribute
+        . '|\b(?:testo|texto|texte)\s+alt(?:ernati\w*)?\b' // testo alternativo, texte alternatif
+        . '|\balternati\w*[\s-]?te(?:xt|kst))'            // Alternativtext, alternatieve tekst
+        . '[^:\n]{0,40}[:\n][\s*_]*/iu';
+
+    /**
      * Get the cleaned response from the provider.
      *
      * Calls the wrapped provider's response method and cleans the result.
@@ -48,6 +61,8 @@ final class CleaningDecorator extends AIProviderDecorator
      * Clean response string from unwanted characters.
      *
      * Removes:
+     * - A leading "Alt text:" label, in the most common languages
+     * - Markdown bold markers (**)
      * - Double quotes (")
      * - Multiple consecutive whitespaces
      * - HTML quote entities (&quot;)
@@ -57,6 +72,7 @@ final class CleaningDecorator extends AIProviderDecorator
      */
     private function cleanString(string $text): string
     {
+        $text = $this->removeLabel($text);
         $cleaned = preg_replace(self::CLEANING_PATTERNS, '', $text);
 
         // preg_replace returns null on error, fallback to original
@@ -65,5 +81,24 @@ final class CleaningDecorator extends AIProviderDecorator
         }
 
         return trim($cleaned);
+    }
+
+    /**
+     * Remove the leading label and the Markdown bold markers.
+     *
+     * Must run before the whitespace cleaning, which would join the label to
+     * the text when they are on separate lines.
+     */
+    private function removeLabel(string $text): string
+    {
+        $text = trim($text);
+        $unlabelled = preg_replace(self::LABEL_PATTERN, '', $text);
+
+        // Null on error (e.g. invalid UTF-8), empty when there was nothing but the label
+        if ($unlabelled === null || $unlabelled === '') {
+            $unlabelled = $text;
+        }
+
+        return str_replace('**', '', $unlabelled);
     }
 }
